@@ -106,6 +106,7 @@ All automated OpenRouter calls are mocked: tests do not log into an account or s
 - **Authorization failed:** connect again to obtain a fresh code. Browser storage must be enabled; use HTTPS or localhost for Web Crypto.
 - **Status unavailable:** refresh status after checking connectivity. A temporary network failure does not delete the key.
 - **Credits or allowance exhausted:** review the key limit and credits on OpenRouter. The app does not automatically retry a charged request.
+- **A message failed:** use **Retry** under the message to send it again without duplicating it. If part of a reply arrived, it is kept; use **Regenerate** to try again in a new branch.
 - **Models unavailable:** refresh the model list or choose another model.
 - **Image generation failed:** select an image-capable model and check its pricing and account allowance.
 

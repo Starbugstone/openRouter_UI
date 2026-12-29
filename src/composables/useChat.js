@@ -1,7 +1,7 @@
 import { ref, computed } from 'vue';
 import { isZeroCostModel } from '../utils/pricing';
 import { useDb } from './useDb';
-import { buildMessagesFromHistory, extractImagesFromMessage, extractTextFromMessage, readSSE, sendChatCompletion } from './useApi';
+import { buildMessagesFromHistory, failureMessage, extractImagesFromMessage, extractTextFromMessage, readSSE, sendChatCompletion } from './useApi';
 
 export function useChat(modelsStore, authStore) {
   const { saveChat, listChats, getChat, deleteChat: deleteChatFromDb } = useDb();
@@ -298,14 +298,38 @@ export function useChat(modelsStore, authStore) {
 
   const sendMessage = ({ prompt, images, onStreamChunk, onDone }) => runGeneration(async (model) => {
     const streamBranchId = activeBranchId.value;
-    await addUserMessage(prompt, images);
+    // Resending an unchanged draft after a failure must not put it in the history twice.
+    if (!isSameMessage(failedMessage(activeBranch.value), prompt, images)) await addUserMessage(prompt, images);
     await sendFromCurrentHistory({ model, branchId: streamBranchId, onStreamChunk, onDone });
   });
+
+  const retryFailedMessage = async () => {
+    const message = failedMessage(activeBranch.value);
+    if (!message) return false;
+    return runGeneration(async (model) => {
+      // The branch or chat can change while the request is being authorized.
+      if (failedMessage(activeBranch.value) === message) await sendFromCurrentHistory({ model });
+    });
+  };
 
   const sendFromCurrentHistory = async ({ model, branchId = activeBranchId.value, onStreamChunk, onDone }) => {
     const branch = branches.value.find(b => b.id === branchId);
     const payload = { branchId, modelId: model.id, messages: buildMessagesFromHistory(branch?.messages || []), onStreamChunk, onDone };
-    await sendCompletionFlow(payload);
+    const userMessage = branch?.messages.at(-1);
+    try {
+      await sendCompletionFlow(payload);
+    } catch (error) {
+      if (error.name !== 'AbortError' && userMessage?.role === 'user' && branch.messages.at(-1) === userMessage) {
+        userMessage.error = failureMessage(error);
+        await persist();
+      }
+      throw error;
+    } finally {
+      if (userMessage?.error && branch.messages.at(-1) !== userMessage) {
+        delete userMessage.error;
+        await persist();
+      }
+    }
   };
 
   const regenerateLastAssistantReply = ({ onStreamChunk, onDone } = {}) => runGeneration(async (model) => {
@@ -404,7 +428,13 @@ export function useChat(modelsStore, authStore) {
         onStreamChunk?.({ content, images: [...images] });
       }, finalize);
     } catch (error) {
-      update(error.name === 'AbortError' ? (content || '[Stopped]') : (content || '[Error: Stream failed]'));
+      if (error.name === 'AbortError') update(content || '[Stopped]');
+      else if (content || images.length) update(content || `Generated ${images.length} image(s):`);
+      else {
+        // Nothing arrived: drop the placeholder so the user message can be retried in place.
+        target.messages.splice(assistantIndex, 1);
+        if (activeBranchId.value === branchId) messages.value = target.messages;
+      }
       await persist();
       throw error;
     }
@@ -561,10 +591,21 @@ export function useChat(modelsStore, authStore) {
     addUserMessage,
     sendMessage,
     regenerateLastAssistantReply,
+    retryFailedMessage,
     stopStreaming,
     cloneActiveBranch,
     branchFromMessage
   };
+}
+
+function failedMessage(branch) {
+  const last = branch?.messages.at(-1);
+  return last?.role === 'user' && last.error ? last : null;
+}
+
+export function isSameMessage(message, content, images = []) {
+  return Boolean(message) && message.content === content
+    && JSON.stringify(toPlainImages(message.images)) === JSON.stringify(toPlainImages(images));
 }
 
 function createBranch({ title, parentId, messages, forkFromMessageIndex }) {
@@ -639,7 +680,8 @@ function toPlainMessages(msgs = []) {
     content: m.content,
     images: toPlainImages(m.images || []),
     timestamp: m.timestamp,
-    model: m.model ? { id: m.model.id, name: m.model.name } : null
+    model: m.model ? { id: m.model.id, name: m.model.name } : null,
+    ...(m.error ? { error: m.error } : {})
   }));
 }
 

@@ -1,9 +1,9 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import { useModels } from './composables/useModels';
-import { useChat } from './composables/useChat';
+import { isSameMessage, useChat } from './composables/useChat';
 import { useImages } from './composables/useImages';
-import { getModelUrl, getChatUrl } from './composables/useApi';
+import { failureMessage, getModelUrl, getChatUrl } from './composables/useApi';
 
 import AuthPanel from './components/AuthPanel.vue';
 import { APP_NAME } from './config/app';
@@ -66,7 +66,7 @@ const runChatAction = async action => {
   requestError.value = '';
   try { return await action(); }
   catch (error) {
-    if (!['auth', 'billing'].includes(error.kind)) requestError.value = error.kind ? error.message : 'Could not send the request. Check your connection and selected model. No automatic retry was made.';
+    if (!['auth', 'billing'].includes(error.kind)) requestError.value = failureMessage(error);
     else if (error.kind === 'auth' && !authStore.authError.value) authStore.authError.value = 'Connect with OpenRouter to send messages.';
     return false;
   }
@@ -86,6 +86,16 @@ const handleStop = async () => {
 };
 
 const handleRegenerate = () => runChatAction(() => chatStore.regenerateLastAssistantReply());
+
+const handleRetry = async () => {
+  const message = chatStore.messages.value.at(-1);
+  await runChatAction(() => chatStore.retryFailedMessage());
+  // A failed send keeps its draft; drop it once that same message has been answered.
+  if (!message.error && isSameMessage(message, prompt.value.trim(), imagesStore.uploadedImages.value)) {
+    prompt.value = '';
+    imagesStore.clearImages();
+  }
+};
 
 const handleBranchSelect = async (branchId) => {
   await chatStore.setActiveBranch(branchId);
@@ -208,6 +218,7 @@ const handleDeleteChat = async (chatId) => {
               :can-regenerate="chatStore.canRegenerate.value && authStore.isConnected.value && !authStore.isInitializing.value"
               @branch="handleBranchFromMessage"
               @regenerate="handleRegenerate"
+              @retry="handleRetry"
             />
 
             <div class="chat-branch-controls">
