@@ -7,7 +7,11 @@
 
 Work lands on `develop` first. Merging `develop` into `main` is a production release.
 
-**Current state:** neither target is installed yet. Vercel serves production from `main` until the [production move](#move-production-from-vercel) is finished.
+**Current state (29 December 2026):**
+
+- **Preprod is live on o2switch** and follows `develop`. Its first deployment was `98d0ca7`. `/release.txt` names the deployed commit, HTTPS works, pages send `X-Robots-Tag: noindex, nofollow`, and the every-minute cron job is fetching.
+- **Not tested on preprod yet:** a real OpenRouter sign-in, sending a message to a model, and a rollback. Only the page and its sign-in button were checked.
+- **Production has not moved.** Vercel still serves `main`, and the `aiplayground` DNS record is unchanged. The production target is not installed on o2switch. Releasing to `main` or starting the [production move](#move-production-from-vercel) needs the owner's explicit approval.
 
 ## How a release goes live
 
@@ -86,7 +90,7 @@ Add the printed line to cPanel's **Cron Jobs** with all five schedule fields set
 
 ## Move production from Vercel
 
-Do this only after preprod works. The address does not change, so visitors keep their chats and OpenRouter connection, which browsers store per address. Vercel told browsers to accept this site only over valid HTTPS, so get the o2switch certificate **before** changing DNS.
+Do this only with the owner's explicit approval, and after the checks listed as not tested under the current state have passed on preprod. The address does not change, so visitors keep their chats and OpenRouter connection, which browsers store per address. Vercel told browsers to accept this site only over valid HTTPS, so get the o2switch certificate **before** changing DNS.
 
 1. In the **Zone Editor**, write down the current `aiplayground` CNAME value. Restoring it undoes the move. Lower its TTL to 300 seconds and wait four hours, the previous TTL.
 2. Run install steps 1 and 3 with `target=production branch=main`, then `control check`.
