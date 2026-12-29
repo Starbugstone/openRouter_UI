@@ -1,39 +1,36 @@
 <?php
 /**
- * Runs the real controller's build and readiness steps with the settings docs/deployment.md
- * gives the host. Run: php site-build.php build|ready SOURCE ROOT RELEASE_ID [URL]
+ * Runs a full deployment with an installed target's real configuration. Only the parts that need
+ * the host are replaced: GitHub's answer, the tool paths and the public address.
+ * Run: php site-build.php INSTALLED_CONFIG URL
  */
 declare(strict_types=1);
 require __DIR__.'/../../scripts/o2switch/deploy.php';
 
 class SiteDeployer extends HostingDeployer
 {
-    public function buildRelease(string $sha, string $id): void
+    public function __construct(array $config, string $url)
     {
-        $this->build($sha, $id);
+        parent::__construct($config);
+        $this->config['url'] = $url; // The test Apache has no certificate; config validation requires https.
     }
 
-    public function ready(string $id, string $url): bool
+    protected function head(): string
     {
-        $this->config['url'] = $url; // The test Apache has no certificate; config validation requires https.
-        return $this->healthy($id);
+        return trim($this->run(['git', '-C', $this->config['repository_path'], 'rev-parse', $this->config['branch'].'^{commit}'], true));
+    }
+
+    // branch-routing-test.php covers this gate.
+    protected function approved(string $sha): bool
+    {
+        return true;
     }
 }
 
 umask(0027); // deploy.php's own entry point sets this.
-[, $command, $source, $root, $id] = $argv;
-$deployer = new SiteDeployer([
-    'root' => $root, 'repository_path' => $source, 'github_repository' => 'Starbugstone/openRouter_UI',
-    'branch' => 'main', 'workflow' => 'ci.yml', 'token_file' => "$root/shared/github-token",
-    // The host's path, never run for a static build. The controller puts its directory first on
-    // PATH, and PHP_BINARY's /usr/bin would let a system Node shadow node_bin_dir here.
-    'php_bin' => '/opt/alt/php83/usr/bin/php', 'composer_bin' => '/usr/local/bin/composer',
-    'node_bin_dir' => dirname(realpath(trim((string) shell_exec('command -v node')))),
-    'url' => 'https://aiplayground.starbugstone.com', 'keep_releases' => 3,
-    'profile' => 'vite-static', 'frontend_dir' => '.', 'frontend_output' => 'dist', 'health_mode' => 'static',
-]);
-if ($command === 'build') {
-    $deployer->buildRelease(substr($id, 0, 40), $id);
-} elseif (!$deployer->ready($id, $argv[5])) {
-    throw new RuntimeException('Static readiness check failed; see logs/control.log.');
-}
+$config = HostingDeployer::readJson($argv[1]);
+// The host's path, never run for a static build. The controller puts its directory first on PATH,
+// and this machine's /usr/bin would let a system Node shadow node_bin_dir.
+$config['php_bin'] = '/opt/alt/php83/usr/bin/php';
+$config['node_bin_dir'] = dirname(realpath(trim((string) shell_exec('command -v node'))));
+(new SiteDeployer($config, $argv[2]))->command('deploy');

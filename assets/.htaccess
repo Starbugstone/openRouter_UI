@@ -8,18 +8,22 @@ RewriteEngine On
 RewriteRule ^\.well-known/acme-challenge/[A-Za-z0-9_-]+$ - [END]
 RewriteRule (^|/)\. - [F,L]
 
-# Limited to the real host so the local Apache in tests/o2switch/site-test.sh stays on HTTP.
-RewriteCond %{HTTP_HOST} ^aiplayground\.starbugstone\.com$ [NC]
+# Limited to the real hosts so the local Apache in tests/o2switch/site-test.sh stays on HTTP.
 RewriteCond %{HTTPS} !=on
 RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
-RewriteRule ^ https://aiplayground.starbugstone.com%{REQUEST_URI} [R=301,L,NE]
+RewriteCond %{HTTP_HOST} ^((?:preprod\.)?aiplayground\.starbugstone\.com)$ [NC]
+RewriteRule ^ https://%1%{REQUEST_URI} [R=301,L,NE]
 
 # The app has no client routes and OAuth returns to "/", so a missing file stays a 404.
 # A fallback to index.html would answer a removed bundle with HTML and leave a blank page.
 
 AddType application/manifest+json .webmanifest
 
+# Preprod serves the same files, but search engines must not list it.
+SetEnvIfNoCase Host ^preprod\. PREPROD
+
 <IfModule mod_headers.c>
+  Header always set X-Robots-Tag "noindex, nofollow" env=PREPROD
   # The previous host sent this too; browsers only honour it over HTTPS.
   Header always set Strict-Transport-Security "max-age=63072000"
   # Check for a new release on every visit.

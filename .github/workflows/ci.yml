@@ -1,9 +1,12 @@
-# The o2switch controller deploys a commit on main once this workflow's push run
-# succeeds, so every job here gates deployment. See docs/deployment.md.
+# Each o2switch target deploys a commit once this workflow's push run for its own branch
+# succeeds: develop goes to preprod, main to production. Every job here gates deployment.
+# See docs/deployment.md.
 name: Regression checks
 on:
   push:
+    branches: [develop, main]
   pull_request:
+    branches: [develop, main]
 permissions:
   contents: read
 jobs:
@@ -39,12 +42,11 @@ jobs:
           coverage: none
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Test the hosting controller
+      - name: Test installation, branch routing and rollback
         run: |
-          bash tests/o2switch/install-test.sh
-          python3 tests/o2switch/setup-terminal-test.py
+          bash tests/o2switch/install-targets-test.sh
+          php tests/o2switch/branch-routing-test.php
           php tests/o2switch/deploy-test.php
           php tests/o2switch/health-test.php
-          php tests/o2switch/setup-test.php
       - name: Build like the host, serve with Apache, test in a browser
         run: bash tests/o2switch/site-test.sh

@@ -45,7 +45,7 @@ npm run build
 npm run preview
 ```
 
-Production runs on o2switch, which builds and publishes `main` itself once CI has passed. [Setup, move from Vercel, and maintenance](docs/deployment.md).
+`develop` is preprod and `main` is production. Branch from `develop` and open pull requests against it; a release is a pull request from `develop` to `main`. On o2switch, each target builds its own branch once CI has passed. Vercel still serves production until the move is finished. [Setup, move from Vercel, and maintenance](docs/deployment.md).
 
 Any static HTTPS host can serve `dist/`. OAuth derives its callback from the current origin and pathname, so localhost ports, subpaths, and future domain changes need no auth code edits. The host must serve the app at that callback path. App attribution and the authorization key label use `APP_NAME` in `src/config/app.js`; the API referer uses the runtime origin.
 
@@ -83,7 +83,7 @@ npm run test:e2e                 # browser tests with mocked OpenRouter endpoint
 npm run check                   # unit tests, production build, browser tests
 ```
 
-CI runs the same checks on pushes and pull requests, then builds the site with the o2switch controller, serves it with Apache and runs the browser tests against that release (`bash tests/o2switch/site-test.sh`, which needs PHP and Docker). Browser tests exercise a real Chromium browser on a non-default localhost port, including redirect PKCE, persistence, cross-tab disconnect, paid confirmations, exhausted allowances, auth/billing errors, and mobile layout. Unit tests cover S256, callback failures, expiry/revocation, pricing, streaming, stop, images, regeneration, cloning, edited branches, credential exclusion from persisted chats, branding/metadata, generated asset paths, and the deliberate database reset.
+CI runs the same checks on pushes to `develop` and `main` and on pull requests to them, then builds the site with the o2switch controller, serves it with Apache and runs the browser tests against that release (`bash tests/o2switch/site-test.sh`, which needs PHP and Docker). Browser tests exercise a real Chromium browser on a non-default localhost port, including redirect PKCE, persistence, cross-tab disconnect, paid confirmations, exhausted allowances, auth/billing errors, and mobile layout. Unit tests cover S256, callback failures, expiry/revocation, pricing, streaming, stop, images, regeneration, cloning, edited branches, credential exclusion from persisted chats, branding/metadata, generated asset paths, and the deliberate database reset.
 
 All automated OpenRouter calls are mocked: tests do not log into an account or spend credits. Before deploying, manually verify an actual authorization on the production HTTPS origin and localhost, a full browser restart, external key revocation, and real free/paid/image requests with appropriate test-account limits.
 
