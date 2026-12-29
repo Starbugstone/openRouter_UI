@@ -346,6 +346,16 @@ textarea {
   margin-top: 4px;
 }
 
+.message-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 0 8px;
+  color: #ffb4ab;
+  font-size: 12px;
+}
+
 .branch-btn {
   height: 28px;
 }

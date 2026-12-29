@@ -197,6 +197,11 @@ export function apiError(status) {
   return Object.assign(new Error(message), { status, kind });
 }
 
+/** Text that is safe to show and to save with a chat; unclassified errors may carry internals. */
+export function failureMessage(error) {
+  return error.kind ? error.message : 'Could not send the request. Check your connection and selected model. No automatic retry was made.';
+}
+
 async function buildError(res) {
   return apiError(res.status);
 }

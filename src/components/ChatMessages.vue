@@ -6,7 +6,7 @@ const props = defineProps({
   canRegenerate: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['branch', 'regenerate']);
+const emit = defineEmits(['branch', 'regenerate', 'retry']);
 
 const modelLabel = (message) => {
   if (message.model?.name) return message.model.name;
@@ -47,6 +47,18 @@ const isLatestAssistant = (index, message) => {
           @click="emit('branch', idx)"
         >
           Branch here
+        </button>
+      </div>
+
+      <div v-if="msg.role === 'user' && msg.error" class="message-error">
+        <span>{{ msg.error }}</span>
+        <button
+          v-if="idx === messages.length - 1"
+          class="btn secondary btn-compact"
+          :disabled="streaming || !canRegenerate"
+          @click="emit('retry')"
+        >
+          Retry
         </button>
       </div>
 

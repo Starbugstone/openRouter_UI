@@ -89,6 +89,78 @@ describe('chat regression coverage', () => {
     expect(auth.handleRequestError).toHaveBeenCalledWith(expect.objectContaining({ kind: 'auth' }), credential);
     expect(JSON.stringify(await useDb().listChats())).not.toContain(credential);
   });
+  it('saves a safe error on a failed message and retries it in place after a reload', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(`raw ${credential}`, { status: 429 }));
+    await expect(chat.sendMessage({ prompt: 'Question', images: [] })).rejects.toMatchObject({ kind: 'rate' });
+    const id = chat.activeChatId.value;
+    chat = useChat(models, auth); await chat.init(); chat.stream.value = false;
+    expect(chat.activeChatId.value).toBe(id);
+    expect(chat.messages.value.at(-1).error).toBe(apiError(429).message);
+    expect(JSON.stringify(await useDb().listChats())).not.toContain(credential);
+    fetch.mockResolvedValueOnce(response());
+    expect(await chat.retryFailedMessage()).toBe(true);
+    expect(JSON.parse(fetch.mock.calls[1][1].body).messages).toEqual([{ role: 'user', content: 'Question' }]);
+    expect(chat.messages.value.map(m => m.content)).toEqual(['Question', 'Hello']);
+    const saved = (await useDb().getChat(id)).branches[0].messages;
+    expect(saved).toHaveLength(2); expect(saved[0]).not.toHaveProperty('error');
+    expect(await chat.retryFailedMessage()).toBe(false); expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it('reuses a failed message when the same draft is sent again but keeps a different one separate', async () => {
+    const image = { data: 'data:image/png;base64,AA==', name: 'a.png', type: 'image/png' };
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 500 }));
+    await expect(chat.sendMessage({ prompt: 'Question', images: [image] })).rejects.toThrow();
+    await expect(chat.sendMessage({ prompt: 'Question', images: [image] })).rejects.toThrow();
+    expect(chat.messages.value).toHaveLength(1);
+    fetch.mockImplementation(async () => response());
+    await chat.sendMessage({ prompt: 'Question', images: [] });
+    expect(chat.messages.value.map(m => m.role)).toEqual(['user', 'user', 'assistant']);
+  });
+  it('asks for authorization again before a retry and keeps the error when it is declined', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 402 }));
+    await expect(chat.sendMessage({ prompt: 'Question', images: [] })).rejects.toMatchObject({ kind: 'billing' });
+    auth.beforeRequest.mockResolvedValue(false);
+    expect(await chat.retryFailedMessage()).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1); expect(chat.messages.value.at(-1).error).toBe(apiError(402).message);
+  });
+  it('does not send another branch when the selection changes while a retry is authorized', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 500 }));
+    await expect(chat.sendMessage({ prompt: 'Question', images: [] })).rejects.toThrow();
+    const failed = chat.activeBranchId.value;
+    await chat.cloneActiveBranch(); const other = chat.activeBranchId.value; await chat.setActiveBranch(failed);
+    let resolve; auth.beforeRequest.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    const pending = chat.retryFailedMessage(); await chat.setActiveBranch(other); resolve(true); await pending;
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(chat.branches.value.every(b => b.messages.at(-1).error)).toBe(true);
+  });
+  it('keeps the failure when a retry is stopped before a reply', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('', { status: 500 }));
+    await expect(chat.sendMessage({ prompt: 'Question', images: [] })).rejects.toThrow();
+    fetch.mockImplementation((_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))));
+    const pending = chat.retryFailedMessage(); await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await chat.stopStreaming(); await pending;
+    expect(chat.messages.value).toHaveLength(1); expect(chat.messages.value[0].error).toBe(apiError(500).message);
+  });
+  it('keeps a partial reply when the stream breaks and preserves it when regenerating', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response());
+    await chat.sendMessage({ prompt: 'First', images: [] });
+    chat.stream.value = true;
+    fetch.mockResolvedValue(sse([{ choices: [{ delta: { content: 'Partial' } }] }, { error: { code: 500 } }]));
+    await expect(chat.sendMessage({ prompt: 'Question', images: [] })).rejects.toMatchObject({ kind: 'api' });
+    expect(chat.messages.value.at(-1)).toMatchObject({ role: 'assistant', content: 'Partial' });
+    expect(chat.messages.value.at(-2).error).toBeUndefined(); expect(await chat.retryFailedMessage()).toBe(false);
+    fetch.mockResolvedValue(sse([{ choices: [{ delta: { content: 'Full' } }] }, '[DONE]']));
+    await chat.regenerateLastAssistantReply();
+    expect(chat.messages.value.at(-1).content).toBe('Full');
+    expect(chat.branches.value.some(b => b.messages.at(-1).content === 'Partial')).toBe(true);
+  });
+  it('makes a message retryable when a stream breaks before any reply arrives', async () => {
+    chat.stream.value = true;
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse([{ error: { code: 500 } }])).mockResolvedValueOnce(sse([{ choices: [{ delta: { content: 'Hello' } }] }, '[DONE]']));
+    await expect(chat.sendMessage({ prompt: 'Question', images: [] })).rejects.toMatchObject({ kind: 'api' });
+    expect(chat.messages.value).toHaveLength(1); expect(chat.messages.value[0].error).toBe(apiError(500).message);
+    await chat.retryFailedMessage();
+    expect(chat.messages.value.map(m => m.content)).toEqual(['Question', 'Hello']);
+  });
   it('stops a request without retries and releases the send lock only after it settles', async () => {
     let started;
     const pending = new Promise(resolve => { started = resolve; });
