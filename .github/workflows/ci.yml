@@ -1,3 +1,5 @@
+# The o2switch controller deploys a commit on main once this workflow's push run
+# succeeds, so every job here gates deployment. See docs/deployment.md.
 name: Regression checks
 on:
   push:
@@ -22,3 +24,27 @@ jobs:
           name: playwright-results
           path: test-results/
           retention-days: 7
+  hosting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Test the hosting controller
+        run: |
+          bash tests/o2switch/install-test.sh
+          python3 tests/o2switch/setup-terminal-test.py
+          php tests/o2switch/deploy-test.php
+          php tests/o2switch/health-test.php
+          php tests/o2switch/setup-test.php
+      - name: Build like the host, serve with Apache, test in a browser
+        run: bash tests/o2switch/site-test.sh

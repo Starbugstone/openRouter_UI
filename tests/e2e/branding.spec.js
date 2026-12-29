@@ -7,8 +7,13 @@ test('product metadata, manifest and icons are served correctly before and after
   expect(html).toContain('<title>AI Playground</title>');
   expect(html).toContain('name="application-name" content="AI Playground"');
   expect(html).toContain('property="og:title" content="AI Playground"');
-  // This test server has no configured final production domain.
-  expect(html).not.toContain('rel="canonical"'); expect(html).not.toContain('property="og:url"');
+  if (process.env.SITE_URL) {
+    // A production build advertises the production domain, wherever it is served.
+    expect(html).toContain('rel="canonical" href="https://aiplayground.starbugstone.com/"');
+  } else {
+    // The dev server has no configured final production domain.
+    expect(html).not.toContain('rel="canonical"'); expect(html).not.toContain('property="og:url"');
+  }
   await page.goto('/');
   await expect(page).toHaveTitle('AI Playground');
   await expect(page.getByRole('heading', { name: 'AI Playground', exact: true })).toBeVisible();

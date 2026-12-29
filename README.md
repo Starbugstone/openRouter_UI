@@ -45,23 +45,22 @@ npm run build
 npm run preview
 ```
 
-Deploy `dist/` to a static HTTPS host. OAuth derives its callback from the current origin and pathname, so localhost ports, subpaths, and future domain changes need no auth code edits. The host must serve the app at that callback path. App attribution and the authorization key label use `APP_NAME` in `src/config/app.js`; the API referer uses the runtime origin.
+Production runs on o2switch, which builds and publishes `main` itself once CI has passed. [Setup, move from Vercel, and maintenance](docs/deployment.md).
+
+Any static HTTPS host can serve `dist/`. OAuth derives its callback from the current origin and pathname, so localhost ports, subpaths, and future domain changes need no auth code edits. The host must serve the app at that callback path. App attribution and the authorization key label use `APP_NAME` in `src/config/app.js`; the API referer uses the runtime origin.
 
 ### Production domain configuration
 
-The production hostname is `aiplayground.starbugstone.com` and is already reachable over HTTPS. The tracked `.env.production` sets `VITE_PUBLIC_SITE_URL=https://aiplayground.starbugstone.com`, so normal production builds and Vercel preview builds advertise the canonical production URL. Development leaves canonical/OG URLs unset. The value only controls metadata; OAuth callbacks and `HTTP-Referer` always follow the active browser origin, including localhost and previews.
+The production hostname is `aiplayground.starbugstone.com` and is already reachable over HTTPS. The tracked `.env.production` sets `VITE_PUBLIC_SITE_URL=https://aiplayground.starbugstone.com`, so every production build advertises the canonical production URL. Development leaves canonical/OG URLs unset. The value only controls metadata; OAuth callbacks and `HTTP-Referer` always follow the active browser origin, including localhost and previews.
 
 For a different deployment, override `VITE_PUBLIC_SITE_URL` in the build environment or `.env.production.local`, then rebuild. Setting it to an empty string omits canonical/OG URLs. `.env.production` contains public configuration only; never add secrets to `VITE_*` variables.
 
 For hosting at a subpath, build with Vite's `--base` option, for example `npm run build -- --base=/playground/`, and set the public site URL to include that path. Preview that build with the same base: `npm run preview -- --base=/playground/`. Icons use Vite's base URL and the manifest uses relative paths.
 
-After merging and deploying this PR to the existing production hostname:
+After a change to branding, OAuth or hosting reaches production:
 
 - Confirm the new AI Playground title, icons, and canonical/OG URL on the live site; invalidate cached favicon/PWA assets if needed.
 - Verify real OAuth authorization and code exchange, then model/chat requests. Confirm `HTTP-Referer` is `https://aiplayground.starbugstone.com` and `X-Title` is AI Playground; recheck localhost too.
-- Remove any superseded custom hostname from active hosting configuration if applicable. No old-domain redirect or repository rename is required.
-
-The hostname and HTTPS are already in place. Live verification of the new OAuth flow requires the PR's application version to be deployed.
 
 ### Intentional development-history reset
 
@@ -84,7 +83,7 @@ npm run test:e2e                 # browser tests with mocked OpenRouter endpoint
 npm run check                   # unit tests, production build, browser tests
 ```
 
-CI runs the same checks on pushes and pull requests. Browser tests exercise a real Chromium browser on a non-default localhost port, including redirect PKCE, persistence, cross-tab disconnect, paid confirmations, exhausted allowances, auth/billing errors, and mobile layout. Unit tests cover S256, callback failures, expiry/revocation, pricing, streaming, stop, images, regeneration, cloning, edited branches, credential exclusion from persisted chats, branding/metadata, generated asset paths, and the deliberate database reset.
+CI runs the same checks on pushes and pull requests, then builds the site with the o2switch controller, serves it with Apache and runs the browser tests against that release (`bash tests/o2switch/site-test.sh`, which needs PHP and Docker). Browser tests exercise a real Chromium browser on a non-default localhost port, including redirect PKCE, persistence, cross-tab disconnect, paid confirmations, exhausted allowances, auth/billing errors, and mobile layout. Unit tests cover S256, callback failures, expiry/revocation, pricing, streaming, stop, images, regeneration, cloning, edited branches, credential exclusion from persisted chats, branding/metadata, generated asset paths, and the deliberate database reset.
 
 All automated OpenRouter calls are mocked: tests do not log into an account or spend credits. Before deploying, manually verify an actual authorization on the production HTTPS origin and localhost, a full browser restart, external key revocation, and real free/paid/image requests with appropriate test-account limits.
 

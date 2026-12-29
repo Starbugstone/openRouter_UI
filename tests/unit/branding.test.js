@@ -55,7 +55,8 @@ describe('product identity and deployment metadata', () => {
     expect({ width, height, format }).toEqual({ width: size, height: size, format: 'png' });
     // Compare decoded pixels instead of compressed PNG bytes across platforms.
     const expectedPixels = await sharp(source).resize(size, size).raw().toBuffer();
-    expect(await sharp(actual).raw().toBuffer()).toEqual(expectedPixels);
+    // Buffer.equals, because toEqual walks a million bytes one by one and can time out.
+    expect((await sharp(actual).raw().toBuffer()).equals(expectedPixels)).toBe(true);
   });
   it('ships a valid ICO containing the small PNG icons and no empty assets', async () => {
     const ico = await readFile(rootFile('assets/favicon.ico'));
