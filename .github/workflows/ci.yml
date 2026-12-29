@@ -1,7 +1,12 @@
+# Each o2switch target deploys a commit once this workflow's push run for its own branch
+# succeeds: develop goes to preprod, main to production. Every job here gates deployment.
+# See docs/deployment.md.
 name: Regression checks
 on:
   push:
+    branches: [develop, main]
   pull_request:
+    branches: [develop, main]
 permissions:
   contents: read
 jobs:
@@ -22,3 +27,26 @@ jobs:
           name: playwright-results
           path: test-results/
           retention-days: 7
+  hosting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Test installation, branch routing and rollback
+        run: |
+          bash tests/o2switch/install-targets-test.sh
+          php tests/o2switch/branch-routing-test.php
+          php tests/o2switch/deploy-test.php
+          php tests/o2switch/health-test.php
+      - name: Build like the host, serve with Apache, test in a browser
+        run: bash tests/o2switch/site-test.sh

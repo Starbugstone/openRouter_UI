@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockApi, connected, selectModel, storageKey, secret, withDialog } from './fixtures';
 
-test('real browser PKCE round trip, URL cleanup, persistence and cross-tab disconnect', async ({ page, context, browser }) => {
+test('real browser PKCE round trip, URL cleanup, persistence and cross-tab disconnect', async ({ page, context, browser, baseURL }) => {
   const calls = await mockApi(context);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   let authorization;
@@ -17,14 +17,14 @@ test('real browser PKCE round trip, URL cleanup, persistence and cross-tab disco
   expect(authorization.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(authorization.searchParams.get('key_label')).toBe('AI Playground');
   const callback = new URL(authorization.searchParams.get('callback_url'));
-  expect(callback.origin).toBe('http://127.0.0.1:4178');
+  expect(callback.origin).toBe(baseURL);
   expect(callback.searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{43}$/);
   callback.searchParams.set('code', 'single-use-code');
   await page.goto(callback.href);
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
   expect(calls.exchange).toHaveLength(1);
   expect(calls.exchange[0].code_verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  await expect(page).toHaveURL('http://127.0.0.1:4178/');
+  await expect(page).toHaveURL(`${baseURL}/`);
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
   expect(await page.locator('body').innerText()).not.toContain(secret);
   await page.reload(); await expect(page.getByText('Connected', { exact: true })).toBeVisible();
@@ -33,7 +33,7 @@ test('real browser PKCE round trip, URL cleanup, persistence and cross-tab disco
   const restoredContext = await browser.newContext({ storageState: await context.storageState() });
   await mockApi(restoredContext);
   const restoredPage = await restoredContext.newPage();
-  await restoredPage.goto('http://127.0.0.1:4178/');
+  await restoredPage.goto(`${baseURL}/`);
   await expect(restoredPage.getByText('Connected', { exact: true })).toBeVisible();
   expect(await restoredPage.evaluate(() => sessionStorage.length)).toBe(0);
   await restoredContext.close();
@@ -108,12 +108,12 @@ for (const code of [401, 402]) {
   });
 }
 
-test('mobile account panel fits and failed callbacks offer a fresh connection', async ({ page, context }) => {
+test('mobile account panel fits and failed callbacks offer a fresh connection', async ({ page, context, baseURL }) => {
   await mockApi(context);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?code=untrusted&state=missing');
   await expect(page.getByRole('alert')).toContainText('Connect with OpenRouter again');
-  await expect(page).toHaveURL('http://127.0.0.1:4178/');
+  await expect(page).toHaveURL(`${baseURL}/`);
   await expect(page.getByRole('button', { name: 'Connect with OpenRouter' })).toBeEnabled();
   await connected(page);
   const sidebar = await page.getByRole('complementary').boundingBox();
