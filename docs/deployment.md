@@ -122,6 +122,6 @@ If a push changes nothing, look at `control status` and `logs/cron.log`: polling
 
 ## Where the files come from
 
-`deploy.php`, `run.sh`, `deploy-test.php` and `health-test.php` are unchanged copies from the private repository `Starbugstone/test-auto-deploy` at commit `9e94f20`. Fix problems there first, then copy them here. The two-target installer and its tests follow Night Shift.
+`deploy.php`, `run.sh`, `deploy-test.php` and `health-test.php` are copies from the private repository `Starbugstone/test-auto-deploy` at commit `9e94f20`. `deploy.php` and `deploy-test.php` also have later fixes for links and log files: a commit with a link that leads outside the repository or to nothing isn't deployed. Fix problems there first, then copy them here. The two-target installer and its tests follow Night Shift.
 
 `assets/.htaccess` belongs to this app. It sets caching, HTTPS and hidden-file rules, and has no fallback to `index.html`, so a removed bundle is a 404 instead of a blank page.
