@@ -67,6 +67,9 @@ class HostingDeployer
             echo "Another deployment command holds the lock; skipping.\n";
             return;
         }
+        // run() stops writing at 2 MB, so rotate before that, as run.sh does for cron.log.
+        $this->log = "$root/logs/control.log"; // A deployment leaves its own release log here.
+        if (is_file($this->log) && filesize($this->log) > 1_000_000) rename($this->log, "$this->log.previous");
         // Reload after acquiring the lock. All state writers use this same lock.
         $this->state = is_file("$root/state/state.json") ? self::readJson("$root/state/state.json") : [];
         try {
@@ -264,15 +267,24 @@ class HostingDeployer
         if ($this->config['profile'] === 'custom') {
             $this->run(['bash', $this->config['custom_build_script'], $work, $destination, $this->config['php_bin'], $this->config['composer_bin']], false, $work);
         } else {
+            // Composer, npm and the build all follow links, so look before the first of them runs.
+            self::refuseLinksOutOf($work);
+            self::requireRealFolders($frontend);
             if ($this->config['profile'] === 'symfony-vite') {
+                self::requireRealFolders($backend);
                 $this->run([$this->config['php_bin'], $this->config['composer_bin'], 'install', '--no-dev', '--prefer-dist', '--no-interaction', '--no-scripts', '--optimize-autoloader'], false, $backend);
             }
             $this->run(['npm', 'ci', '--include=dev', '--cache', "$work/npm-cache"], false, $frontend);
             $this->run(['npm', 'run', 'build'], false, $frontend);
             $output = "$frontend/".$this->config['frontend_output'];
+            // The build may have left links of its own. cp would follow them in its source and destination.
+            self::refuseLinks($output);
             if ($this->config['profile'] === 'symfony-vite') {
+                self::refuseLinks($backend, "$backend/public");
                 $this->run(['cp', '-R', "$output/.", "$backend/public/"]);
                 if (!rename($backend, $destination)) throw new RuntimeException('Cannot move build into releases.');
+                // Relative links lead somewhere else from here, and Composer or the build may have added some.
+                self::refuseLinksOutOf($destination);
             } else {
                 mkdir("$destination/public", 0750, true);
                 $this->run(['cp', '-R', "$output/.", "$destination/public/"]);
@@ -282,19 +294,55 @@ class HostingDeployer
                 }
             }
         }
-        if (!is_file("$destination/public/index.html") || is_link($destination) || is_link("$destination/public")) {
+        // Writing through a link would change a file outside the release, so look before the first write.
+        self::refuseLinks($destination, "$destination/public");
+        if (!is_file("$destination/public/index.html")) {
             throw new RuntimeException('Build must produce a real release directory with public/index.html.');
         }
         file_put_contents("$root/releases/$id/public/release.txt", $id."\n");
         $this->run(['chmod', '-R', 'u=rwX,g=rX,o=', "$root/releases/$id"]);
         // Static web workers need to traverse release parents and read public assets.
-        // Keep application internals private; reject public symlinks before chmod.
+        // Keep application internals private.
         chmod($destination, 0755);
         chmod("$destination/public", 0755);
-        $publicFiles = new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$destination/public", FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
-        foreach ($publicFiles as $file) {
+        foreach (self::filesIn("$destination/public") as $file) chmod($file->getPathname(), $file->isDir() ? 0755 : 0644);
+    }
+
+    private static function filesIn(string $folder): RecursiveIteratorIterator
+    {
+        return new RecursiveIteratorIterator(new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+    }
+
+    /** Links between the folder's own files are fine, such as those in vendor/bin. */
+    private static function refuseLinksOutOf(string $folder): void
+    {
+        foreach (self::filesIn($folder) as $file) {
+            if (!$file->isLink()) continue;
+            $name = substr($file->getPathname(), strlen($folder) + 1);
+            $target = realpath($file->getPathname());
+            if ($target === false) throw new RuntimeException("This link leads to nothing: $name");
+            if ($target !== $folder && !str_starts_with($target, "$folder/")) throw new RuntimeException("This link leads outside the build: $name");
+        }
+    }
+
+    /** No link in the folder's own path either: a linked parent makes the folder itself look real. */
+    private static function requireRealFolders(string ...$folders): void
+    {
+        clearstatcache(true); // Build commands may have replaced folders that PHP has already seen.
+        foreach ($folders as $folder) {
+            $path = preg_replace('~/\.(?=/|$)~', '', $folder); // The configuration may say '.'.
+            if (!is_dir($path) || realpath($path) !== $path) {
+                throw new RuntimeException('Build folders must exist and must not be links: '.basename($path));
+            }
+        }
+    }
+
+    /** Every folder must be real. The last one must hold no links at any depth. */
+    private static function refuseLinks(string ...$folders): void
+    {
+        self::requireRealFolders(...$folders);
+        foreach (self::filesIn(end($folders)) as $file) {
             if ($file->isLink()) throw new RuntimeException('Public output must not contain symlinks.');
-            chmod($file->getPathname(), $file->isDir() ? 0755 : 0644);
         }
     }
 
@@ -426,8 +474,9 @@ class HostingDeployer
         }
         $this->state['successful'] = array_values(array_filter($keep, fn ($id) => is_file("$root/releases/$id/deployment.json")));
         $this->save();
-        // Bound retained diagnostic files. Build logs are separately capped per process.
-        $logs = glob("$root/logs/*.log");
+        // Bound the release logs. The poller's cron.log and the controller's control.log stay.
+        // Each log is separately capped per process.
+        $logs = preg_grep('/\/[a-f0-9]{40}-[0-9]{14}-[a-f0-9]{8}\.log$/D', glob("$root/logs/*.log"));
         usort($logs, fn ($a, $b) => filemtime($b) <=> filemtime($a));
         foreach (array_slice($logs, 20) as $log) if ($log !== $this->log) unlink($log);
     }
